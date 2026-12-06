@@ -1,0 +1,63 @@
+# --- Python ---------------------------------------------------------------
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+
+# --- Editors / OS ---------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# --- Runtime output --------------------------------------------------------
+# Everything the analysis scripts generate (DEX dumps, .so string dumps,
+# scratch reports) is reproducible and must not be committed.
+out/
+*.log
+*.err
+
+# --- Packet captures (raw traffic — never publish) ------------------------
+fpcaps/
+fpcaps2/
+captures/
+*.pcap
+*.pcapng
+*.cap
+*.netdump
+
+# --- Third-party binaries (not redistributable) ---------------------------
+# The APKs, native libraries and DEX files analysed by this repository are
+# Miniclip's / the mod author's copyrighted artefacts. They are described in
+# docs/ by filename and size only, never committed.
+*.apk
+*.so
+*.dex
+samples/
+
+# --- Keys, tokens and secrets ---------------------------------------------
+apikey.txt
+apikeys.txt
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.crt
+secrets.json
+secrets.yaml
+.env
+.env.*
+credentials*
+*_token
+*_token.*
+*.token
+*_secret
+*_secret.*

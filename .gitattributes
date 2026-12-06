@@ -1,0 +1,9 @@
+# Normalise line endings: store LF in the repository, check out per platform.
+# Keeps the diff stable for contributors on Windows, macOS and Linux.
+* text=auto
+
+# Scripts and documentation stay LF everywhere.
+*.py text eol=lf
+*.js text eol=lf
+*.md text eol=lf
+*.json text eol=lf
