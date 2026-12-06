@@ -56,8 +56,13 @@ secrets.yaml
 .env
 .env.*
 credentials*
+# ...but the credential *write-up* is documentation and belongs in the repo.
+!docs/credentials.md
 *_token
 *_token.*
 *.token
 *_secret
 *_secret.*
+# The 16-byte static login key (see scripts/cred/). Never committed --
+# the canonical copy lives inside the git-ignored samples/ directory.
+login_key*

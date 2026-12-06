@@ -8,7 +8,9 @@ Layout expected by the scripts::
 
     <repo root>/
       scripts/          <- this file
+      docs/             <- the write-ups
       samples/          <- third-party inputs you supply (git-ignored)
+      captures/         <- packet captures you supply (git-ignored)
       out/              <- generated output (git-ignored)
 
 Third-party inputs are NOT committed to this repository: the APKs, native
@@ -27,6 +29,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 #: live somewhere else (e.g. a decrypted APK directory on another volume).
 SAMPLES_DIR = Path(
     os.environ.get("AGARIO_SAMPLES_DIR", REPO_ROOT / "samples")
+).expanduser().resolve()
+
+#: Where you place the packet captures (git-ignored, see .gitignore).
+#: Override with the AGARIO_CAPTURES_DIR environment variable.
+CAPTURES_DIR = Path(
+    os.environ.get("AGARIO_CAPTURES_DIR", REPO_ROOT / "captures")
 ).expanduser().resolve()
 
 #: Where the scripts write their output (git-ignored, see .gitignore).
@@ -55,6 +63,14 @@ SO_STRINGS_DIR = OUT_DIR / "so_strings"
 
 #: Output file for the filtered DEX string pool.
 DEX13_ALL_FILE = OUT_DIR / "dex13_all.txt"
+
+#: Optional local copy of the 16-byte static login key used to verify the
+#: captured ``mt=120`` handshake blobs (see ``scripts/cred/``).
+#:
+#: The key is live credential material and is **never committed** -- this file
+#: lives inside the git-ignored ``samples/`` directory.  The
+#: ``AGARIO_LOGIN_KEY`` environment variable takes precedence over it.
+LOGIN_KEY_FILE = SAMPLES_DIR / "login_key.txt"
 
 
 def require(path):

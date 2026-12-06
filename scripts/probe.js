@@ -8,14 +8,16 @@
  * is before attempting anything else.
  *
  * Provenance: used to produce the results in
- * docs/agario-bot-farm.md §5.4.
+ * docs/agario-bot-farm.md §6.4.
  *
  * Usage:
  *   npm install ws
- *   node scripts/probe.js [host] [port]
+ *   node scripts/probe.js <host> [port]
  *
- * Defaults to the published live host on port 443. The host and port are
- * arguments so the same probe can be pointed at a raw game-server address.
+ * The host is a required argument and the port defaults to 443. The probe
+ * deliberately ships with no default host: live endpoints are not published in
+ * this repository (see docs/agario-bot-farm.md §9), so you supply the one you
+ * want to look at. The same probe can be pointed at a raw game-server address.
  *
  * Note on what this probe does and does not prove: a successful TLS handshake
  * plus a refused WebSocket upgrade is the signature of a CDN / HTTP front end
@@ -25,10 +27,22 @@
 const dns = require('dns').promises;
 const https = require('https');
 const net = require('net');
-const WebSocket = require('ws');
 
-const HOST = process.argv[2] || 'mobile-live-v26.agario.miniclippt.com';
+const HOST = process.argv[2];
 const PORT = Number(process.argv[3] || 443);
+
+if (!HOST) {
+  console.error('usage: node scripts/probe.js <host> [port]');
+  console.error('');
+  console.error('The host is required: this repository does not publish live');
+  console.error('endpoints, so pass the one you want to probe. The port');
+  console.error('defaults to 443.');
+  process.exit(2);
+}
+
+// Loaded after the usage check so that a missing argument is reported even
+// when the optional `ws` dependency is not installed.
+const WebSocket = require('ws');
 
 (async () => {
   console.log(`=== DNS ${HOST} ===`);

@@ -1,12 +1,20 @@
 # Agario Bot Farm — reverse-engineering notes on the Agar.io mobile bot-farm protocol
 
-**Status:** protocol mapping complete for the mod's control channel; live game transport still blocked.
+**Status:** protocol mapping complete for the mod's control channel; the *mobile* game protocol and
+its credential algorithm were recovered in a second wave (§5); the web/desktop live transport is
+still blocked.
 **Scope:** the control protocol spoken by a third-party "SharkMod" Agar.io-mobile mod, the native
-hooking layer underneath it, and the sibling self-hosted bot farm that was written against them.
+hooking layer underneath it, the sibling self-hosted bot farm that was written against them, and —
+from §5 on — the Miniclip mobile game protocol itself (MCCourier) and its login credential.
 **Last updated:** 2026-12-06.
 
 Every claim below is followed by the artefact it came from — a script in `scripts/`, a captured log, or
 a device observation. Where a conclusion is inferred rather than measured, it says so.
+
+**Reading order.** §1–§4 are the first wave: the mod's control protocol and the native layer.
+§5 is the second wave: the game protocol underneath it, the credential, and the corrections that
+wave forced on the first. §6–§10 are the runtime evidence, the limits, the next steps, what is
+deliberately not published, and the references.
 
 ---
 
@@ -14,7 +22,7 @@ a device observation. Where a conclusion is inferred rather than measured, it sa
 
 ### 1.1 Goal
 
-Three questions, in order of priority:
+Four questions, in order of priority:
 
 1. **How does a commercial Agar.io-mobile bot-farm mod talk to its operator's server?** What is the
    wire format, what are the packet identifiers, and what does the mod do on the device?
@@ -22,9 +30,13 @@ Three questions, in order of priority:
    than a subscription to somebody else's server?
 3. **Where is the remaining blocker?** The sibling farm implements the *game* protocol but has never
    completed a live connection — the question is whether the blocker is engineering or infrastructure.
+4. **What does the game protocol underneath the mod actually look like, and can a bot log in?** The
+   second wave of research answered this outright (§5).
 
 The answer to (1) and (2) is yes, and this document records the recovered protocol. The answer to (3)
-is infrastructure, and §6 says precisely where.
+is infrastructure *for the web path* — §7.2 says precisely where — and the second wave showed that
+the mobile path was a different protocol altogether (§5.5), with its credential algorithm recovered
+rather than reverse-engineered (§5.3).
 
 ### 1.2 Scope
 
@@ -34,8 +46,11 @@ is infrastructure, and §6 says precisely where.
   native library that backs it.
 - The mod's **control protocol** — the JSON-over-TCP channel between the mod and its operator. This
   is the mod's own protocol, *not* the Agar.io game protocol.
-- The sibling **self-hosted bot farm** (Node.js) that reimplements the Agar.io-mobile *game* protocol
-  (v23) and is verified against a local mock server.
+- The sibling **self-hosted bot farm** (Node.js) that reimplements the Agar.io-*desktop* game
+  protocol and is verified against a local mock server.
+- From §5 on: the **Miniclip mobile game protocol** (MCCourier over plain TCP) — framing, envelope,
+  the message table, the login sequence — and the **credential algorithm** that authenticates a
+  client to it.
 - Device-side observations: reachability probes, TLS/WebSocket behaviour, packet captures.
 
 **Out of scope**
@@ -70,7 +85,7 @@ therefore **not** a game-bot protocol — it is a *remote-input* protocol, and i
 ### 2.1 Artefacts analysed
 
 These are third-party binaries and are **not redistributed** in this repository. They are listed by
-name and size only; see §8.
+name and size only; see §9.
 
 | Artefact | Size | What it is |
 |---|---|---|
@@ -111,6 +126,26 @@ replacement for the broken payload scan in `ag11.py`–`ag15.py`, and §3.6 expl
 
 Every script reads its inputs through `scripts/_paths.py`, which anchors paths to the repository root
 instead of the absolute paths the originals hardcoded.
+
+The second wave (§5) added two subdirectories, because the two pieces of work have different shapes:
+
+| Path | What it is |
+|---|---|
+| `scripts/protocol/mccourier.py` | the MCCourier codec — stdlib only, decodes and rebuilds the mobile game's frames |
+| `scripts/cred/verify_refrepo_key.py` | the ground-truth check that confirms the login key against the captured handshake blobs |
+
+### 2.4 The second wave's material
+
+Like the first wave's, none of it is committed:
+
+| Material | What it is |
+|---|---|
+| the packet captures (three login captures, the arena captures) | raw traffic, including guest tokens, device identifiers and session keys |
+| the proxy transcript | ~33 MB of timestamped client→server and server→client frames |
+| the modded client build and its engine library | the same third-party artefacts as §2.1 |
+| a public third-party bot-farm repository | the reference implementation the credential algorithm was recovered from — read only, never vendored |
+
+§9 lists exactly what was withheld from each of them.
 
 ---
 
@@ -194,7 +229,7 @@ Two further dead ends are preserved deliberately:
 
 - `ag2.py` and `ag8.py` print nothing, for the descriptor-matching reasons given in §3.2 and above.
 - `ag5.py` uses `m.get_instructions_idx()`, which works; `ag11.py`/`ag12.py` used
-  `m.get_code()` directly and hit an androguard API change (see §6.4).
+  `m.get_code()` directly and hit an androguard API change (see §7.4).
 
 ### 3.5 Stage 4 — recovering the packet dispatch table
 
@@ -370,7 +405,7 @@ So the whole control protocol is: length-prefixed JSON, one envelope shape, two 
 
 **The key.** `getSavedKey()` reads `USER_AUTH_KEY` from the app's `SharedPreferences`
 (`<packageName>_preferences`). An API key extracted from the APK is used to reach one endpoint — the
-operator's bootstrap service — and the key itself is never written into this repository (§8).
+operator's bootstrap service — and the key itself is never written into this repository (§9).
 The key is *not* a game-server credential: it authenticates the mod to the operator.
 
 ### 4.4 The live control session (port 9001)
@@ -505,8 +540,15 @@ consistent with a deliberate obfuscation posture.
 
 ### 4.9 The game protocol implemented by the sibling farm
 
-Distinct from everything above: this is the farm's own reimplementation of the Agar.io-mobile
-**game** protocol, verified against a local mock server.
+Distinct from everything above: this is the farm's own reimplementation of the Agar.io-**desktop**
+game protocol, verified against a local mock server.
+
+> **Correction from the second wave (§5.5).** This protocol was originally described here as
+> "Agar.io-mobile's game protocol". It is not. The mobile client speaks **MCCourier** over plain
+> TCP — different framing, different handshake, different ports, no XOR and no WebSocket. The
+> protocol below is the **web/desktop** agar.io protocol, the one the
+> [AgarProtocol](https://github.com/AgarExposer/AgarProtocol) reference documents. The farm
+> implements it correctly; it simply cannot speak to the mobile realm.
 
 Connection sequence, from the farm's `src/protocol.js` and `src/crypto.js`:
 
@@ -535,7 +577,161 @@ flag-gated colour / skin / name strings), then `uint16` remove-count and `[uint3
 
 ---
 
-## 5. Runtime phenomena
+## 5. Second wave — the mobile game protocol (MCCourier)
+
+The first wave answered *"what does the mod talk to its operator with"*. This section answers the
+question that sat underneath it — **what does the game itself speak?** — and, as a consequence, why
+the credential had been the blocker.
+
+Three documents carry the detail:
+
+| Document | Covers |
+|---|---|
+| [`docs/protocol-mccourier.md`](protocol-mccourier.md) | the wire protocol: framing, envelope, the full message table, the login sequence, steering |
+| [`docs/credentials.md`](credentials.md) | the credential: cipher, plaintext shapes, the base64/CRLF convention, the evidence, the ruled-out hypotheses |
+| [`docs/reference-repo-analysis.md`](reference-repo-analysis.md) | the third-party implementation the algorithm was recovered from, and a security note about it |
+
+### 5.1 The mobile game socket is plain TCP
+
+The mobile client does not use TLS and does not use WebSocket. It speaks **MCCourier**, a
+protobuf-lite protocol, over **plain TCP**:
+
+```
+ 0       4
+ +-------+----------------------------------------+
+ | len   | body (exactly `len` bytes)             |
+ +-------+----------------------------------------+
+   uint32 big-endian
+```
+
+The body is an `agario.proto.envelope`; the request inside it is an `agario.proto.req` whose
+**field 109 carries the message id**. The client connects to the bootstrap host on **port 9000**,
+then to the arena host on **port 9001** — and the arena address is handed out by the server in the
+bootstrap reply, never hard-coded.
+
+There is **no transport cipher**. The one thing that looks like compression (`content type 1`) is
+zlib. The only opaque material in the entire protocol is two blobs: the server's handshake blob and
+the client's credential.
+
+**Why this matters for §7.2.** The first wave's blocker was TLS-stack fingerprinting on a
+CDN-fronted WebSocket endpoint. That measurement is sound *for the path it was taken on* — but the
+mobile client never performs a TLS handshake with the game at all. So the fingerprinting conclusion
+does not transfer to the mobile path, and the question there was never "how do we look like Chrome".
+It was "which protocol are we speaking".
+
+### 5.2 The login sequence
+
+The whole exchange, end to end:
+
+```
+  C->S  70   ping                       {f58{f2:0}}
+  C->S 119   handshake request          {f111{}}
+  S->C 120   handshake blob             {f112{f1:<base64>}}   -> decrypt -> shape id
+  C->S  51   login request              {f85{f1:<credential>}}
+  S->C  42   login response
+  C->S  23   ack
+  C->S  27   client config / party code {f99{...}}
+  C->S 110   feature flags              {f96{f1:13, f2:""}}
+  S->C  33   arena redirect             {f39{f1: bearer, f2: host, f3: port}}
+```
+
+Then a **second socket** to the arena: message 40 presents the bearer, message 50 steers every tick,
+message 90 streams the arena state back.
+
+Two details in that chain are the kind that only survive contact with a live server:
+
+- **The credential is minted between messages 119 and 51.** The server's `mt=120` blob does not
+  carry a key — it carries the **shape id** that the login plaintext must use. Answer with the wrong
+  shape and the server says nothing at all.
+- **Only `f1` of the arena redirect's field 39 works as a bearer.** The 157-character persist token
+  in that slot is refused with `mt=97 {f108{f1:2}}` and the connection is closed.
+
+### 5.3 The credential is solved
+
+The credential is not a token, not a hash and not a negotiated session key. It is:
+
+```
+blob       = AES-128-CBC-PKCS5( key, iv, plaintext )
+             where key = the 16-byte STATIC login key recovered from the client
+                   iv   = a fresh random 16 bytes, prepended to the ciphertext
+credential = base64(IV || ciphertext)  with a literal CRLF inserted at
+             character index |IV||ciphertext|   -- 48 for a guest ticket,
+                                                  208 for an account ticket
+```
+
+and the plaintext is a small `login_request` protobuf whose **outer field number** selects the
+shape — `v1`, `v4`, `v6` and the account/Facebook variants — matching the id the handshake blob
+named.
+
+**The key is a static constant, not a derivation.** The client's environment configuration carries
+it under the property name `protoEncryptionSecret`, and it goes straight to `SecretKeySpec` with no
+KDF in between. That is why the long PBKDF2 hunt was a dead end: `deriveKey` / `PBKDF2WithHmacSHA1`
+*does* exist in the client, but it is the HMAC-SHA1 path (`keyLength = 20`) and the credential path
+never calls it.
+
+**The evidence.** PKCS#5 padding validity lives in the *last* ciphertext block, so it is independent
+of the IV — one decryption per candidate key tests it against every IV at once. Two independent
+captured ciphertexts both decrypting to valid padding under the same key is a **~1-in-65,536**
+coincidence, and every captured credential additionally re-mints **byte for byte identically**. The
+reproducible part is [`scripts/cred/verify_refrepo_key.py`](../scripts/cred/verify_refrepo_key.py).
+
+**The key is not in this repository.** It is live credential material: it is read from
+`AGARIO_LOGIN_KEY` or from an untracked file in `samples/`, never printed and never committed. See
+[`docs/credentials.md` §8](credentials.md#8-re-deriving-the-key).
+
+### 5.4 The steering field order was wrong — and is now fixed
+
+The steering frame is message 50, field 53. The first version of the codec had its two components
+swapped:
+
+```
+mt=50  { f53 { f2: Y, f3: X } }      <- field 2 is VERTICAL, field 3 is HORIZONTAL
+```
+
+The symptom is nasty rather than obvious: the frames still parse, still carry two plausible unit
+floats, and still look like steering. A bot built on the swapped codec moves *correctly* on the
+axes and at **90° to where it is aiming**. The public reference implementation settles the question,
+and `mccourier.build_steer(dx, dy)` now puts `dy` in field 2 and `dx` in field 3. Full account:
+[`docs/credentials.md` §7](credentials.md#7-the-steering-correction).
+
+### 5.5 What this contradicts in the first wave
+
+Four things in the sections above do not survive the second wave. They are listed here rather than
+silently edited.
+
+1. **The transport blocker does not apply to the mobile path.** §6.4 measured a CDN-fronted
+   WebSocket endpoint and §7.2 concluded the blocker was TLS-stack fingerprinting. That remains true
+   *of the web path*. The mobile client uses plain TCP (§5.1), so it is not the mobile client's
+   blocker.
+2. **The sibling farm implements the desktop protocol, not the mobile one.** §4.9 describes the
+   farm's XOR / `0xFE`-handshake / LZ4 protocol as "Agar.io-mobile's *game* protocol". It is not:
+   the mobile client speaks MCCourier — different framing, different handshake, different ports, no
+   XOR, no WebSocket. The farm implements the **desktop/web** agar.io protocol (the one the
+   [AgarProtocol](https://github.com/AgarExposer/AgarProtocol) reference documents). It is a good
+   implementation of *that* protocol, and it will never speak to the mobile realm.
+3. **"Mobile may require an auth token beyond the nickname" (§7.3) is answered.** The mobile
+   authentication is the `mt=51` credential — a 66-byte guest ticket — and not a desktop auth
+   packet. See §5.3.
+4. **Ports 9000 and 9001 appear twice.** The mod's control channel uses them (§4.3, §4.4) and the
+   mobile game protocol uses them too (§5.1). Different hosts, completely different framing, and no
+   shared code. The coincidence is worth recording; whether it is deliberate mimicry is
+   **unverified**.
+
+### 5.6 What is still open on the mobile path
+
+- **No fresh live guest login has been completed.** The algorithm is confirmed offline against
+  captured ciphertexts, but the logins attempted against the live matchmaker were refused — the
+  captured persist tokens are long expired, and the shape has to be the one the server asked for.
+  The reference implementation's own rule is that a fresh guest is accepted only when the server
+  asks for shape 3, answered with the empty "v6" ticket.
+- **Feed and split message ids are still unknown.** Neither appears as a distinct client→server
+  message in the capture corpus.
+- **The arena-state field semantics are still unmapped.** The schema is protobuf-lite without
+  descriptors, so field numbers cannot be resolved to names from the binary.
+
+---
+
+## 6. Runtime phenomena
 
 The logs quoted in this section — `boot.log`, `boot.err`, `mock.log`, `_hog.log`, `_dynsyms.txt` —
 were produced on the research machine by the scripts and the sibling project. They are quoted inline
@@ -543,7 +739,7 @@ here rather than committed, because `.gitignore` excludes `*.log` / `*.err` and 
 symbol dump and the captures are machine-local artefacts. Every line quoted below is verbatim except
 where an ellipsis (`…`) elides a value that is not relevant to the finding.
 
-### 5.1 Local farm boot — `boot.log`, `boot.err`
+### 6.1 Local farm boot — `boot.log`, `boot.err`
 
 The farm's own startup log:
 
@@ -570,9 +766,9 @@ That is a deliberate LAN-only posture, but it is a real exposure if the host is 
 outside.
 
 The DNS override to public resolvers is also visible in `boot.log`; it exists because the local
-resolver refuses the game's domain (§5.4).
+resolver refuses the game's domain (§6.4).
 
-### 5.2 Mock-server trace — `mock.log`
+### 6.2 Mock-server trace — `mock.log`
 
 `mock.log` is the strongest positive evidence in the repository. Against the local mock server:
 
@@ -599,11 +795,11 @@ What this establishes:
   per connection — `integrity OK` for each bot's key against each target packet).
 
 This validates the *protocol layer*. It says nothing about the live server, which is the point of
-§5.4.
+§6.4.
 
-### 5.3 Packet captures — `fpcaps/`, `fpcaps2/` (a negative result)
+### 6.3 Packet captures — `fpcaps/`, `fpcaps2/` (a negative result)
 
-Two capture directories, **not included in this repository** (§8). They contain one file per TLS
+Two capture directories, **not included in this repository** (§9). They contain one file per TLS
 channel handshake, each 517 bytes, named by the SNI host it was captured on.
 
 The observation that matters is the aggregate one: the hosts in the captures belong to the
@@ -621,7 +817,7 @@ Either way, the captures fail at exactly the point the research needs. This is t
 negative result in the set, because it says the next capture has to be configured differently, not
 that the traffic was absent.
 
-### 5.4 Reachability probe against the published live host — `scripts/probe.js`
+### 6.4 Reachability probe against a live host — `scripts/probe.js`
 
 `scripts/probe.js` (in this repository) is a deliberately read-only probe: it resolves DNS, opens
 TCP, completes a TLS handshake and attempts a WebSocket upgrade, but **opens no game session and
@@ -643,15 +839,15 @@ Rejected at every path tried (`/`, `/?party_id=`, `/?party=`, and a path carryin
 code), over both the hostname and the direct IP with correct SNI and `Host`, with three different
 `Origin` values and with none.
 
-The conclusion that follows: **the published live host is reachable and speaks TLS, but it is not
+The conclusion that follows: **the probed live host is reachable and speaks TLS, but it is not
 the game WebSocket endpoint.** It is most likely an HTTP API or CDN front end; the actual game
 socket is negotiated at runtime by the mobile client and is not published. The domain is a CDNs
-front door, and the CDN is the layer that fingerprints the client (§6.2).
+front door, and the CDN is the layer that fingerprints the client (§7.2).
 
 The control-socket probe is the important control: a working public WebSocket in the same session
 rules out "WebSockets are blocked here".
 
-### 5.5 Emulator graphics artefact — `_hog.log`
+### 6.5 Emulator graphics artefact — `_hog.log`
 
 An unrelated stress test that happens to sit in the same working directory:
 
@@ -666,24 +862,27 @@ GPU-memory allocation check on the emulator, and it is unrelated to the networki
 
 ---
 
-## 6. Current progress and known limitations
+## 7. Current progress and known limitations
 
-### 6.1 What works
+### 7.1 What works
 
 | Area | Status |
 |---|---|
 | Mod control protocol | **Mapped.** Framing, both ports, the envelope, both packet-id tables, the key lifecycle, the reversed-host quirk. |
 | Native hooking layer | **Identified.** DobbyHook runtime, four JNI exports, the hooked touch selector. Not fully reversed. |
-| Game protocol (farm) | **Implemented and verified against a mock.** Handshake, XOR cipher, int32 `SetTarget`, LZ4 world updates, integrity checks. |
+| Game protocol (farm) | **Implemented and verified against a mock.** Handshake, XOR cipher, int32 `SetTarget`, LZ4 world updates, integrity checks. It targets the **desktop** protocol, not the mobile one (§5.5). |
 | Farm control plane | **Working.** WebSocket control server, web UI, fleet lifecycle, staggered connects, per-bot reconnect with jitter. |
-| Live transport | **Blocked** — see §6.2. |
+| Mobile game protocol (MCCourier) | **Mapped** (§5.1, §5.2). Framing, envelope, the 182-type schema, the message table, the login sequence. |
+| Mobile credential algorithm | **Solved and confirmed** (§5.3). AES-128-CBC under a static key, the base64/CRLF convention, the plaintext shapes. Verified against captured ciphertexts; the key itself is not published. |
+| Live transport — web path | **Blocked** — see §7.2. |
+| Live transport — mobile path | **Not blocked by fingerprinting** (§5.1): plain TCP, no TLS. Blocked on a completed fresh login instead (§5.6). |
 
-### 6.2 What is blocked
+### 7.2 What is blocked
 
-The farm has **never completed a live connection**. The chain of evidence:
+**The web path.** The farm has **never completed a live connection**. The chain of evidence:
 
-1. The published hostname resolves and completes TLS, but refuses the WebSocket upgrade with
-   close code `1006` (§5.4) — a valid handshake and certificate, so it is not a TLS problem.
+1. The probed hostname resolves and completes TLS, but refuses the WebSocket upgrade with
+   close code `1006` (§6.4) — a valid handshake and certificate, so it is not a TLS problem.
 2. The classic desktop Agar.io bot architecture does **not** use the CDN hostname; it connects
    straight to a raw `IP:port`, because the hostname is the layer doing the TLS-stack fingerprinting
    (JA3/JA4) and hanging up on non-browser clients.
@@ -699,7 +898,15 @@ socket** and **no certificate pinning** was observable on that path, and the soc
 TLS stack during testing. Neither is proof of absence, but both argue against a server-verified
 attestation requirement.
 
-### 6.3 Limitations of the findings themselves
+**The mobile path is a different blocker.** The second wave (§5) established that the mobile client
+does not use TLS or WebSocket at all — it speaks MCCourier over plain TCP on ports 9000 and 9001
+(§5.1). So none of the fingerprinting reasoning above applies to it. What blocks the mobile path
+today is narrower and more ordinary: **no fresh live login has completed** (§5.6). The credential
+algorithm is confirmed offline against captured ciphertexts, but the logins attempted against the
+live matchmaker were refused, because the captured persist identities are expired and the shape has
+to be the one the server asked for. The protocol work is likewise not the bottleneck there.
+
+### 7.3 Limitations of the findings themselves
 
 - **The packet map is derived from one build.** The table in §4.5 is from `SharkMod_1.8.8.apk`
   (D8 8.13.19). A different build may renumber ids. The *structure* — envelope, ports, framing —
@@ -711,16 +918,25 @@ attestation requirement.
 - **The native config schema is only partially known.** The Java side reads `region`, `mode`,
   `party`, `seperate_party`, `name`, `multi_mode`, `target_uid`, `use_length` out of
   `nativeGetBotConfig()`, but the full schema lives in `libMyLibName.so` and has not been dumped.
-- **The game protocol is reconstructed from published references.** The world-update flag semantics
-  in particular (colour / skin / name gating) may differ on the current build.
+- **The desktop game protocol is reconstructed from published references.** The world-update flag
+  semantics in particular (colour / skin / name gating) may differ on the current build.
 - **`?party_id=` is a guess**, not a verified query parameter, and it is never exercised because the
   upgrade fails first.
-- **Mobile may require an auth token beyond the nickname.** The desktop flow has a `0x70` auth
-  packet; the farm logs and ignores it.
-- **The captures are inconclusive** (§5.3), so "no game socket in the captures" is a fact about the
-  capture configuration as much as about the traffic.
+- **The captures are inconclusive** (§6.3), so "no game socket in the captures" is a fact about the
+  capture configuration as much as about the traffic. The second wave explains it: the mobile game
+  socket is **plain TCP**, and the capture configuration filtered by TLS channel, so it could never
+  have surfaced (§5.1).
+- **The mobile credential is confirmed offline, not live.** Valid PKCS#5 padding on independent
+  captured ciphertexts and byte-exact re-minting are strong evidence that the algorithm is right
+  (§5.3), but a live login has not yet been completed (§5.6). "The algorithm is correct" and "the
+  login is accepted" are two different claims and only the first is established.
+- **The mobile protocol was decoded from one client build.** Message ids, field numbers and the
+  message-27 configuration block differ between builds (§5.2), the same way the mod's packet map
+  does (§4.5).
+- **Feed and split remain uncharacterised** in the mobile protocol (§5.6), as they were in the
+  desktop one.
 
-### 6.4 Limitations of the tooling in this repository
+### 7.4 Limitations of the tooling in this repository
 
 - `ag11.py`, `ag12.py`, `ag14.py` raise `struct.error` on the current androguard (§3.6). This is
   deliberate: their logic is preserved as the historical record of the failed approach. Their
@@ -733,18 +949,27 @@ attestation requirement.
 - `scripts/_paths.py` requires the third-party inputs to be present; they are not in the repository,
   so a fresh clone must supply them before any script other than `ag16_packetswitch.py`'s helpers
   will run.
+- `scripts/protocol/mccourier.py` needs **no** third-party input and no third-party package — it is
+  stdlib only, and its builders and decoder work on a fresh clone. It reads the captures and the
+  proxy log through the `CAPTURES_DIR` anchor when you point it at one.
+- `scripts/cred/verify_refrepo_key.py` needs `pycryptodome`, the captures and the login key. The key
+  is **not** in the repository and the script deliberately accepts it only through
+  `AGARIO_LOGIN_KEY` or `samples/login_key.txt`; with neither set it stops and says exactly what to
+  supply. That is the intended behaviour, not a bug — see §9.
 
 ---
 
-## 7. Next steps
+## 8. Next steps
 
-**Transport (the blocker):**
+**Transport (the web-path blocker):**
 
-1. **Capture the real socket URL from a device.** Join a party in the real mobile app, capture the
-   app's traffic (a laptop hotspot with mitmproxy/Charles, or an Android debug proxy), and read the
+1. **Capture the real socket URL from a browser client.** Join a party in the desktop client, capture
+   the app's traffic (a laptop hotspot with mitmproxy/Charles, or a browser proxy), and read the
    `wss://` upgrade request. Take the **full URL including path and query** — the party code almost
    certainly travels in it, which is why the `?party_id=` guess in the farm is unconfirmed. This is
-   the single highest-value action; everything else is guesswork until the URL is known.
+   the single highest-value action *for the web path*; everything else is guesswork until the URL is
+   known. Note that the **mobile** client does not do a WebSocket upgrade to the game at all
+   (§5.1) — this item does not apply to it.
 2. **Connect by raw IP with SNI.** The farm already supports `connection.serverName`: put the raw
    game-server address in the URL and the certificate's hostname in `serverName`, so the client
    connects to the IP while presenting the right name for SNI and `Host`. This is the classic
@@ -758,24 +983,40 @@ attestation requirement.
    transport; human pointer trajectories have characteristic acceleration curves and
    reaction-time distributions. Add jitter to target interpolation.
 
-**Completing the analysis:**
+**The mobile path (§5):**
 
-5. **Dump the native config schema.** `libMyLibName.so` is only 1.2 MB; a Ghidra pass over
-   `nativeGetBotConfig` would yield the complete config JSON — including the full `multi_mode` map
-   and the meaning of `target_uid`.
-6. **Enumerate the hooked selectors.** `onTouchesBegan:original:` is one string in 7,008. The
-   DobbyHook call sites can be found by locating references to `DobbyHook` in the library and
-   recovering the selector strings they pass; the earlier pass found nine hooked selectors but did
-   not record them in this repository.
-7. **Re-run the packet-map decoder against other builds** of the mod to test the §6.3 claim that
-   the numbering is build-specific. `ag16_packetswitch.py` takes the APK path from
-   `scripts/_paths.py`, so it is a one-line change per build.
-8. **Replace the live-host probe with a capture-driven one.** The captures in §5.3 show the capture
-   configuration was the limiting factor; fix that first, then re-probe.
+5. **Complete a fresh live guest login.** The credential algorithm is confirmed (§5.3); what is
+   missing is a login the server *accepts*. Mint a fresh guest identity, answer with the shape the
+   matchmaker asked for, and expect `mt=42`. One shape per connection — burning the fallback shapes
+   back to back is the refuse loop, and it costs the source address's standing.
+6. **Respect the rate limit.** The bootstrap host admits roughly one handshake per minute per source
+   IP, and refusals are counted per source address. Pace the fleet accordingly.
+7. **Map the arena state.** The field semantics inside message 90's field 48 are still unmapped, and
+   the schema is protobuf-lite, so the names cannot be recovered from the binary.
+8. **Find the feed and split message ids.** Neither appears as a distinct client→server message in
+   the capture corpus; it needs a capture in which the player feeds and splits.
+9. **Decide which protocol the farm should speak.** The sibling farm implements the desktop
+   protocol (§5.5). A mobile-protocol client is a different implementation — MCCourier over plain
+   TCP — and `scripts/protocol/mccourier.py` is the base for it.
+
+**Completing the first wave's analysis:**
+
+10. **Dump the native config schema.** `libMyLibName.so` is only 1.2 MB; a Ghidra pass over
+    `nativeGetBotConfig` would yield the complete config JSON — including the full `multi_mode` map
+    and the meaning of `target_uid`.
+11. **Enumerate the hooked selectors.** `onTouchesBegan:original:` is one string in 7,008. The
+    DobbyHook call sites can be found by locating references to `DobbyHook` in the library and
+    recovering the selector strings they pass; the earlier pass found nine hooked selectors but did
+    not record them in this repository.
+12. **Re-run the packet-map decoder against other builds** of the mod to test the §7.3 claim that
+    the numbering is build-specific. `ag16_packetswitch.py` takes the APK path from
+    `scripts/_paths.py`, so it is a one-line change per build.
+13. **Replace the live-host probe with a capture-driven one.** The captures in §6.3 show the capture
+    configuration was the limiting factor; fix that first, then re-probe.
 
 ---
 
-## 8. Material deliberately excluded from this repository
+## 9. Material deliberately excluded from this repository
 
 This repository publishes **analysis and tooling**, not material that belongs to someone else or that
 carries live credentials. The following were present on the research machine and are deliberately
@@ -790,13 +1031,18 @@ absent:
 | The operator's endpoint host and purchase URL | Not needed for the analysis and not ours to publish. |
 | Resolved CDN addresses, party codes, device/account identifiers | Live infrastructure and account detail. |
 | Operator-server hostnames recovered from the captures | Aggregate behaviour is reported instead. |
+| **The 16-byte static login key** recovered from the client (§5.3) | Live credential material — it authenticates a login to the game's own servers. The documents describe *that a static key exists and that the captured blobs decrypt under it*, and say where it can be re-derived; they never contain the key. `scripts/cred/verify_refrepo_key.py` reads it from `AGARIO_LOGIN_KEY` or from `samples/login_key.txt` and stops with an actionable message when it is absent. |
+| **299 guest tokens** and **832 proxy credentials** from the public reference implementation (§5, and `docs/reference-repo-analysis.md` §6) | Live credentials, already exposed publicly by a third party. The *fact* that they were committed is a finding and is written up; the values are not. Only the counts appear. |
+| The login captures, the arena captures and the proxy transcript | Raw traffic containing guest tokens, device identifiers, session keys, JWTs and party codes. |
+| The game's bootstrap and arena hostnames, their addresses, and the configuration/service endpoints found in the client | Live infrastructure. Referred to structurally ("the bootstrap host", "the arena host") throughout. |
+| The reference implementation's own source | Read-only third-party code. Its *findings* are analysed and cited; its code is not vendored here. |
 
-`.gitignore` enforces the mechanical half of this: `*.apk`, `*.so`, `*.dex`, `fpcaps/`, `*.log`,
-`*.err`, `samples/`, `out/`, and the key/token patterns.
+`.gitignore` enforces the mechanical half of this: `*.apk`, `*.so`, `*.dex`, `fpcaps/`, `captures/`,
+`*.log`, `*.err`, `samples/`, `out/`, and the key/token patterns.
 
 ---
 
-## 9. References
+## 10. References
 
 **In this repository**
 
@@ -804,10 +1050,16 @@ absent:
 - `scripts/ag16_packetswitch.py` — the verified packet-map decoder (§3.6).
 - `scripts/_paths.py` — repository-relative path anchors.
 - `scripts/README.md` — per-script purpose, inputs and outputs.
+- `scripts/protocol/mccourier.py` — the MCCourier codec (§5.1, §5.2).
+- `scripts/cred/verify_refrepo_key.py` — the ground-truth credential check (§5.3).
+- [`docs/protocol-mccourier.md`](protocol-mccourier.md) — the mobile wire protocol (§5).
+- [`docs/credentials.md`](credentials.md) — the credential, its shapes and its evidence (§5.3).
+- [`docs/reference-repo-analysis.md`](reference-repo-analysis.md) — the reference implementation and the security note (§5).
 
 **External references**
 
 - [Agar.io protocol reference — AgarExposer/AgarProtocol](https://github.com/AgarExposer/AgarProtocol)
+- [Public reference Agar.io-mobile bot farm — Princeagar22/p](https://github.com/Princeagar22/p) — read-only reference material; the analysis is in `docs/reference-repo-analysis.md`
 - [Diep.io protocol — FlorianCassayre](https://github.com/FlorianCassayre/diep.io-protocol)
 - [Play Integrity API overview](https://developer.android.com/google/play/integrity/overview)
 - [Secure the environment — Android fraud prevention](https://developer.android.com/security/fraud-prevention/environment)

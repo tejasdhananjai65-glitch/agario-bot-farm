@@ -12,7 +12,7 @@ Supporting tools sit alongside them and are named for what they do.
 ## Running them
 
 All scripts need the third-party inputs, which are **not in this repository** (see
-[`docs/agario-bot-farm.md` §8](../docs/agario-bot-farm.md#8-material-deliberately-excluded-from-this-repository)).
+[`docs/agario-bot-farm.md` §9](../docs/agario-bot-farm.md#9-material-deliberately-excluded-from-this-repository)).
 Drop them into `samples/`, or point `AGARIO_SAMPLES_DIR` at wherever they live:
 
 ```
@@ -42,7 +42,57 @@ python -m pip install "androguard==4.1.4" "loguru==0.7.3"
 
 `loguru` is used for one thing only: silencing androguard's debug logger (`logger.remove()`).
 
+The second wave's scripts need less: `scripts/protocol/mccourier.py` is **stdlib only**, and
+`scripts/cred/verify_refrepo_key.py` additionally needs `pycryptodome`.
+
 **Outputs** are written to `out/` (git-ignored). Nothing a script writes is committed.
+
+---
+
+## The second wave
+
+The first wave analysed the mod's APK. The second wave analysed the **game protocol underneath
+it** — the Miniclip mobile agar.io client, which speaks MCCourier over plain TCP. Two subdirectories
+hold the tooling:
+
+```
+scripts/
+  protocol/
+    mccourier.py         # the MCCourier codec (stdlib only)
+  cred/
+    verify_refrepo_key.py# confirms the login key against the captured handshake blobs
+```
+
+| Script | Purpose | Input | Output |
+|---|---|---|---|
+| `protocol/mccourier.py` | The codec for the mobile game's wire protocol: a protobuf-lite wire codec, the `agario.proto.envelope` decoder, a streaming frame reassembler, three front-ends (byte buffer / proxy-log transcript / classic pcap), the frame and message builders, and a minimal blocking TCP client. Also exports the message-name tables. | a capture path, or nothing at all for the builders | stdout |
+| `cred/verify_refrepo_key.py` | The ground-truth check that closed the credential question: decrypts each captured `mt=120` handshake blob with the supplied 16-byte key and reports the PKCS#5 padding validity and the login shape id. | the captures + the key | stdout |
+
+### Running the credential check
+
+The login key is **live credential material and is not committed**. The script reads it from one of
+two places, and deliberately not from the command line (a process argument is visible to every other
+process on the machine):
+
+```powershell
+# Option A -- environment variable
+$env:AGARIO_LOGIN_KEY = '<the 16 ASCII bytes>'
+python scripts\cred\verify_refrepo_key.py
+
+# Option B -- a local file inside the git-ignored samples/ directory
+#           samples\login_key.txt, containing the 16 ASCII bytes
+python scripts\cred\verify_refrepo_key.py
+```
+
+With neither set the script stops and says exactly what to supply — that is the intended behaviour,
+not a bug.
+
+The captures are excluded too. Point `AGARIO_CAPTURES_DIR` at the directory that holds them
+(default: `captures/`):
+
+```powershell
+$env:AGARIO_CAPTURES_DIR = 'C:\path\to\your\captures'
+```
 
 ---
 
@@ -118,13 +168,17 @@ raw branch targets (code units from the switch): [18, 14, 10, 3, 6]
 
 | Script | Purpose | Input | Output |
 |---|---|---|---|
-| `probe.js` | Read-only reachability probe for the published live host: DNS → TCP → TLS → WebSocket upgrade, and nothing else. **Opens no game session and sends no spawn.** Used for the results in `docs/agario-bot-farm.md` §5.4. | optional host and port arguments | stdout |
+| `probe.js` | Read-only reachability probe: DNS → TCP → TLS → WebSocket upgrade, and nothing else. **Opens no game session and sends no spawn.** Used for the results in `docs/agario-bot-farm.md` §6.4. | a host (required) and an optional port | stdout |
 
 ```bash
 npm install ws
-node scripts/probe.js                          # defaults to the published host on 443
+node scripts/probe.js <host>                    # host is required; port defaults to 443
 node scripts/probe.js <raw-game-server-ip> 443  # or point it at a raw address
 ```
+
+The probe ships with **no default host**: live endpoints are not published in this repository
+(see [`docs/agario-bot-farm.md` §9](../docs/agario-bot-farm.md#9-material-deliberately-excluded-from-this-repository)),
+so you pass the one you want to look at.
 
 A successful TLS handshake followed by a refused WebSocket upgrade is the signature of a CDN / HTTP
 front end standing in front of the game socket — not of a blocked network.
@@ -142,10 +196,12 @@ else's `C:\works` and OneDrive directories.
 |---|---|
 | `REPO_ROOT` | the repository root (the parent of `scripts/`) |
 | `SAMPLES_DIR` | `samples/`, or `$AGARIO_SAMPLES_DIR` if set |
+| `CAPTURES_DIR` | `captures/`, or `$AGARIO_CAPTURES_DIR` if set |
 | `OUT_DIR` | `out/` — all generated output |
 | `SHARKMOD_APK` / `INSTALLED_AGAR_APK` | the two APKs |
 | `BOT_DEX_FILE` / `ENGINE_SO` | the extracted DEX and engine library |
 | `DEX_OUT_DIR` / `SO_STRINGS_DIR` / `DEX13_ALL_FILE` | output locations |
+| `LOGIN_KEY_FILE` | `samples/login_key.txt` — the optional local copy of the 16-byte login key. Never committed: `samples/` is git-ignored. |
 | `require(path)` | returns the path, or exits with an actionable message naming the expected file |
 | `ensure_dir(path)` | creates the directory and returns it |
 
